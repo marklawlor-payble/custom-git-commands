@@ -48,7 +48,7 @@ function parseBranches(branches) {
       const match = branch.match(/([* ]) +([^ ]+) +(.+)/);
       if (!match) return null;
       const [, flag, value, hint] = match;
-      return { value, hint, disabled: flag === "*" };
+      return { value, hint };
     })
     .filter(Boolean)
     .sort((a, b) => {
