@@ -23,6 +23,7 @@ async function getLocalBranchesWithUpstream() {
     onError(e);
     process.exit(1);
   }
+}
 
 // Get ahead/behind counts for a branch vs its upstream
 async function getAheadBehind(branch, upstream) {
@@ -55,6 +56,17 @@ async function pushBranchToUpstream(branch, upstream, force = false) {
     return { ok: true };
   } catch (err) {
     return { ok: false, error: String(err) };
+  }
+}
+
+
+function onError(e) {
+  if (e && e.stderr) {
+    process.stderr.write(e.stderr);
+  } else if (e && e.message) {
+    console.error(e.message);
+  } else {
+    console.error(e);
   }
 }
 
@@ -98,74 +110,51 @@ async function main() {
       process.exit(0);
     }
     // Determine if any selected branches require force
-    const selectedCandidates = candidates.filter((c) => selected.includes(c.branch));
-    for (const c of selectedCandidates) {
-      const result = await pushBranchToUpstream(c.branch, c.upstream, c.forceRequired);
-      if (!result.ok) {
-        console.error(`Failed to push ${c.branch}: ${result.error}`);
+    let selectedCandidates = candidates.filter((c) => selected.includes(c.branch));
+    const forceNeeded = selectedCandidates.some((c) => c.forceRequired);
+    let allowForce = false;
+    if (forceNeeded) {
+      const { allow } = await prompts({
+        type: 'confirm',
+        name: 'allow',
+        message: `Some selected branches are diverged and will require force pushes. Allow force pushes (--force-with-lease)?`,
+        initial: false,
+      });
+      allowForce = Boolean(allow);
+      if (!allowForce) {
+        // filter out force-required branches
+        const before = selectedCandidates.length;
+        selectedCandidates = selectedCandidates.filter((c) => !c.forceRequired);
+        const after = selectedCandidates.length;
+        console.log(`Removing ${before - after} branch(es) that require force push.`);
+        if (after === 0) {
+          console.log('No branches left to push. Aborted.');
+          process.exit(0);
+        }
       }
     }
-    console.log('\nSync complete.');
-  } catch (e) {
-    onError(e);
+
+    const results = [];
+    for (const c of selectedCandidates) {
+      const force = Boolean(c.forceRequired && allowForce);
+      const res = await pushBranchToUpstream(c.branch, c.upstream, force);
+      results.push({ ...c, force, ...res });
+    }
+
+    const pushed = results.filter((r) => r.ok).map((r) => r.branch);
+    const failed = results.filter((r) => !r.ok).map((r) => ({ branch: r.branch, error: r.error }));
+
+    console.log("\nSync complete.");
+    if (pushed.length) console.log(`Pushed: ${pushed.join(", ")}`);
+    if (failed.length) {
+      console.log("Failed:");
+      for (const f of failed) console.log(`- ${f.branch}: ${f.error}`);
+      process.exit(2);
+    }
+  } catch (err) {
+    onError(err);
     process.exit(1);
   }
 }
 
-function onError(e) {
-  if (e.stderr) {
-    process.stderr.write(e.stderr);
-  } else if (e.message) {
-    console.error(e.message);
-  } else {
-    console.error(e);
-  }
-}
-
 main();
-  const forceNeeded = selectedCandidates.some((c) => c.forceRequired);
-  let allowForce = false;
-  if (forceNeeded) {
-    const { allow } = await prompts({
-      type: 'confirm',
-      name: 'allow',
-      message: `Some selected branches are diverged and will require force pushes. Allow force pushes (--force-with-lease)?`,
-      initial: false,
-    });
-    allowForce = Boolean(allow);
-    if (!allowForce) {
-      // filter out force-required branches
-      const before = selectedCandidates.length;
-      selectedCandidates.splice(0, selectedCandidates.length, ...selectedCandidates.filter((c) => !c.forceRequired));
-      const after = selectedCandidates.length;
-      console.log(`Removing ${before - after} branch(es) that require force push.`);
-      if (after === 0) {
-        console.log('No branches left to push. Aborted.');
-        process.exit(0);
-      }
-    }
-  }
-
-  const results = [];
-  for (const c of selectedCandidates) {
-    const force = Boolean(c.forceRequired && allowForce);
-    const res = await pushBranchToUpstream(c.branch, c.upstream, force);
-    results.push({ ...c, force, ...res });
-  }
-
-  const pushed = results.filter((r) => r.ok).map((r) => r.branch);
-  const failed = results.filter((r) => !r.ok).map((r) => ({ branch: r.branch, error: r.error }));
-
-  console.log("\nSync complete.");
-  if (pushed.length) console.log(`Pushed: ${pushed.join(", ")}`);
-  if (failed.length) {
-    console.log("Failed:");
-    for (const f of failed) console.log(`- ${f.branch}: ${f.error}`);
-    process.exit(2);
-  }
-}
-
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
