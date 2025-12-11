@@ -1,0 +1,11 @@
+{
+  "name": "git-commands",
+  "version": "0.0.0",
+  "bin": {
+    "checkout-interactive": "checkout-interactive.js"
+  },
+  "dependencies": {
+    "prompts": "^2.0.4",
+    "zx": "^8.8.5"
+  }
+}
